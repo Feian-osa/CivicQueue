@@ -1,168 +1,288 @@
-const cors = require('cors'); //CORS (Cross-Origin Resource Sharing) is a security feature that allows or restricts resources on a web server to be requested from another domain outside the domain from which the resource originated. In this case, it allows our frontend (which may be running on a different port or domain) to make requests to our backend API without being blocked by the browser's same-origin policy.
-const express = require('express');       //Helps us create a web server and API endpoints.
-const mysql = require('mysql2');         //Allows JavaScript to communicate with MySQL.
-const app = express();                   //Creates our Express application, where we'll define what the server does.
+require('dotenv').config();
+const cors = require('cors');
+const express = require('express');
+const mysql = require('mysql2');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const { rateLimit } = require('express-rate-limit');
+const app = express();
 
-app.use(express.json()); // Lets the server read data sent in JSON format.
-app.use(cors()); // Enables CORS for all routes, allowing requests from any origin. This is important for frontend-backend communication when they are hosted on different domains or ports.
+app.use(express.json());
+// Only allow your own frontend. VS Code Live Server runs on port 5500. Change this if yours is different.
+app.use(cors({ origin: ['http://127.0.0.1:5500', 'http://localhost:5500'] }));
 
-// 1. Create connection pool to MySQL database
 const db = mysql.createPool({
-    host: 'localhost',  
-    user: 'root',
-    password: 'dipesh123',          // Creates reusable connections(through a connection pool) to MySQL so the app can access the database efficiently.
-    database: 'token_management_system'
+  host: process.env.DB_HOST,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME
+});
+const pdb = db.promise();
+
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) { console.error('Missing JWT_SECRET in .env'); process.exit(1); }
+
+// ======================= LOGIN (authentication) =======================
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10); // keeps timing equal when the username doesn't exist
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, error: 'Too many attempts. Try again in 15 minutes.' }
 });
 
-// 2. API Endpoint to get all active services (Raw SQL + No ORM)
-app.get('/api/services', (req, res) => {    //req= Request object, res= Response object  // When someone asks for services from frontend through GET request to /api/services, this code handles the request and sends back the result.
-                                           
-    const rawSql = "SELECT service_id, service_name, estimated_duration_minutes FROM services WHERE is_active = TRUE";  // Gets the ID, name, and estimated time of all active services from the database.
-    
-    db.query(rawSql, (err, results) => {        // call back function to handle the result of the query. If there's an error, send a 500 response with error details. Otherwise, send back the results in JSON format.
-        if (err) {
-            return res.status(500).json({ error: "Database error", details: err.message });     // If there's an error, send a 500 response with error details in the form of json.
-        }
-        res.json({ success: true, data: results });     // if no error, send back the results in JSON format with a success message.
+// light limit on public write routes (generous, because many citizens may share one office network)
+const publicLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, error: 'Too many requests. Please wait a minute.' } });
+
+app.post('/api/auth/login', loginLimiter, async (req, res) => {
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+    return res.status(400).json({ success: false, error: 'Username and password are required' });
+  }
+  try {
+    const [rows] = await pdb.execute(
+      'SELECT staff_id, full_name, password_hash, role FROM staff WHERE username = ?', [username.trim()]);
+    const user = rows[0];
+    const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
+    if (!user || !ok) return res.status(401).json({ success: false, error: 'Invalid username or password' });
+    const token = jwt.sign(
+      { sub: String(user.staff_id), name: user.full_name, role: user.role }, JWT_SECRET, { expiresIn: '8h' });
+    res.json({ success: true, data: { token, staff: { id: user.staff_id, name: user.full_name, role: user.role } } });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// ======================= PERMISSION CHECKS (authorization) =======================
+function requireAuth(req, res, next) {
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+  if (!token) return res.status(401).json({ success: false, error: 'Login required' });
+  try {
+    const p = jwt.verify(token, JWT_SECRET);
+    req.staff = { id: Number(p.sub), name: p.name, role: p.role };
+    next();
+  } catch (_) {
+    res.status(401).json({ success: false, error: 'Session expired. Please log in again.' });
+  }
+}
+const requireRole = (...roles) => (req, res, next) =>
+  roles.includes(req.staff.role) ? next()
+    : res.status(403).json({ success: false, error: 'You do not have permission to do that' });
+
+// Example of an admin-only route (not used yet):
+// app.get('/api/admin/reports', requireAuth, requireRole('ADMIN'), (req, res) => { ... });
+
+// ======================= PUBLIC ROUTES (citizens) =======================
+app.get('/api/services', (req, res) => {
+  const sql = 'SELECT service_id, service_name, estimated_duration_minutes FROM services WHERE is_active = TRUE';
+  db.query(sql, (err, results) => {
+    if (err) { console.error(err); return res.status(500).json({ error: 'Database error' }); }
+    res.json({ success: true, data: results });
+  });
+});
+
+app.post('/api/tokens', publicLimiter, async (req, res) => {
+  const { citizen_name, citizen_phone, service_id } = req.body || {};
+  const name = typeof citizen_name === 'string' ? citizen_name.trim() : '';
+  const phone = typeof citizen_phone === 'string' ? citizen_phone.replace(/[\s-]/g, '') : '';
+  const sid = Number(service_id);
+  if (!name || name.length > 100) return res.status(400).json({ error: 'Enter a valid name' });
+  if (!/^\d{10}$/.test(phone)) return res.status(400).json({ error: 'Enter a 10-digit phone number' });
+  if (!Number.isInteger(sid) || sid < 1) return res.status(400).json({ error: 'Choose a service' });
+  try {
+    const [svc] = await pdb.execute('SELECT service_id FROM services WHERE service_id = ? AND is_active = TRUE', [sid]);
+    if (!svc.length) return res.status(400).json({ error: 'Unknown service' });
+
+    const [[{ total }]] = await pdb.execute('SELECT COUNT(*) AS total FROM tokens WHERE service_id = ?', [sid]);
+    const tokenNumber = `TKN-${sid}-${Number(total) + 1}`;
+    const [ins] = await pdb.execute(
+      `INSERT INTO tokens (token_number, citizen_name, citizen_phone, service_id, status)
+       VALUES (?, ?, ?, ?, 'WAITING')`, [tokenNumber, name, phone, sid]);
+
+    // real position = people still WAITING for this service up to and including this token
+    const [[{ pos }]] = await pdb.execute(
+      "SELECT COUNT(*) AS pos FROM tokens WHERE service_id = ? AND status = 'WAITING' AND token_id <= ?", [sid, ins.insertId]);
+    res.status(201).json({
+      success: true, message: 'Token generated successfully',
+      data: { token_id: ins.insertId, token_number: tokenNumber, citizen_name: name, queue_position: Number(pos) }
     });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: 'Failed to generate token' });
+  }
 });
 
-// 3. POST Token Generation Route (NEW from Step 7)
-app.post('/api/tokens', (req, res) => {   // Handles POST requests to create/generate a new token.
-    const { citizen_name, citizen_phone, service_id } = req.body; // Extract citizen name, phone, and service ID from the JSON request body.
+// Live status for the citizen's ticket. Returns NO name or phone.
+app.get('/api/tokens/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Invalid token' });
+  try {
+    const [rows] = await pdb.execute(
+      `SELECT t.token_id, t.token_number, t.status, t.service_id, t.counter_id, t.recalls,
+              s.service_name, s.estimated_duration_minutes,
+              (SELECT COUNT(*) FROM tokens w
+                 WHERE w.service_id = t.service_id AND w.status = 'WAITING' AND w.token_id <= t.token_id) AS pos
+       FROM tokens t JOIN services s ON s.service_id = t.service_id
+       WHERE t.token_id = ?`, [id]);
+    if (!rows.length) return res.status(404).json({ success: false, error: 'Token not found' });
+    const t = rows[0];
+    const waiting = t.status === 'WAITING';
+    const position = waiting ? Number(t.pos) : 0;
+    const ahead = waiting ? Math.max(position - 1, 0) : 0;
+    res.json({ success: true, data: {
+      token_id: t.token_id, token_number: t.token_number, status: t.status,
+      service_id: t.service_id, service_name: t.service_name,
+      position, ahead, est_wait_minutes: ahead * t.estimated_duration_minutes,
+      counter_id: t.counter_id, recalls: t.recalls
+    } });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
 
-    if (!citizen_name || !citizen_phone || !service_id) { // Validate that all required fields were provided.
-        return res.status(400).json({ error: "All fields are required" }); // Send 400 Bad Request if any field is missing.
+// Citizen leaves the queue.
+app.post('/api/tokens/:id/cancel', publicLimiter, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ success: false, error: 'Invalid token' });
+  try {
+    const [r] = await pdb.execute(
+      `UPDATE tokens SET status = 'CANCELLED', completed_at = CURRENT_TIMESTAMP
+       WHERE token_id = ? AND status IN ('WAITING', 'CALLED')`, [id]);
+    if (!r.affectedRows) return res.status(404).json({ success: false, error: 'Token not found or already finished' });
+    res.json({ success: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// "Now serving" and total waiting, shown on the citizen form.
+app.get('/api/summary', async (req, res) => {
+  try {
+    const [nowRows] = await pdb.execute("SELECT token_number FROM tokens WHERE status = 'CALLED' ORDER BY called_at DESC LIMIT 1");
+    const now = nowRows[0] || {};
+    const [[{ n }]] = await pdb.execute("SELECT COUNT(*) AS n FROM tokens WHERE status = 'WAITING'");
+    res.json({ success: true, data: { now_serving: now.token_number || null, waiting: Number(n) } });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// ======================= STAFF ROUTES (login required) =======================
+app.post('/api/tokens/call', requireAuth, async (req, res) => {
+  const { counter_id, service_id } = req.body || {};
+  if (!counter_id || !service_id) {
+    return res.status(400).json({ success: false, error: 'Counter ID and Service ID are required' });
+  }
+  const conn = await pdb.getConnection();
+  try {
+    const [c] = await conn.execute('SELECT status FROM counters WHERE counter_id = ?', [counter_id]);
+    if (!c.length) return res.status(400).json({ success: false, error: 'Unknown counter' });
+    if (c[0].status === 'CLOSED') return res.status(409).json({ success: false, error: 'This counter is closed' });
+
+    const [active] = await conn.execute(
+      "SELECT token_number FROM tokens WHERE staff_id = ? AND status = 'CALLED' LIMIT 1", [req.staff.id]);
+    if (active.length) {
+      return res.status(409).json({ success: false, error: `Finish ${active[0].token_number} before calling the next token` });
     }
 
-    const countSql = "SELECT COUNT(*) AS total FROM tokens WHERE service_id = ?"; // Count existing tokens for this service to calculate the next queue number.
-    
-    db.execute(countSql, [service_id], (err, countResult) => { // Execute parameterized count query safely using service_id.
-        if (err) {
-            return res.status(500).json({ error: "Database error while counting tokens", details: err.message }); // Send 500 if counting tokens fails.
-        }
-
-        const nextNumber = countResult[0].total + 1; // Next queue position is current total + 1.
-        const tokenNumber = `TKN-${service_id}-${nextNumber}`; // Build the token number using service ID and queue position.
-
-        const insertSql = `
-            INSERT INTO tokens (token_number, citizen_name, citizen_phone, service_id, status) 
-            VALUES (?, ?, ?, ?, 'WAITING')
-        `; // SQL statement to insert the new token with WAITING status.
-
-        db.execute(insertSql, [tokenNumber, citizen_name, citizen_phone, service_id], (err, insertResult) => { // Insert the new token using parameterized values.
-            if (err) {
-                return res.status(500).json({ error: "Failed to generate token", details: err.message }); // Send 500 if inserting the token fails.
-            }
-
-            res.status(201).json({ // Send 201 Created with the generated token details.
-                success: true,
-                message: "Token generated successfully",
-                data: {
-                    token_id: insertResult.insertId,
-                    token_number: tokenNumber,
-                    citizen_name: citizen_name,
-                    queue_position: nextNumber
-                }
-            });
-        });
-    });
-});
-// 4. POST Staff Call Next Token Route (Step 8)
-app.post('/api/tokens/call', (req, res) => {   // Handles POST requests when staff click "Call Next Token".
-    const { counter_id, staff_id, service_id } = req.body; // Extract counter, staff, and service IDs from request.
-
-    if (!counter_id || !staff_id || !service_id) { // Validate required parameters.
-        return res.status(400).json({ error: "Counter ID, Staff ID, and Service ID are required" });
+    await conn.beginTransaction();
+    const [rows] = await conn.execute(
+      `SELECT token_id, token_number, citizen_name FROM tokens
+       WHERE service_id = ? AND status = 'WAITING'
+       ORDER BY created_at, token_id LIMIT 1 FOR UPDATE SKIP LOCKED`, [service_id]);
+    if (!rows.length) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: 'No waiting tokens in the queue for this service.' });
     }
-
-    // Step 1: Find the oldest WAITING token for this service (FIFO logic)
-    const findOldestSql = `
-        SELECT token_id, token_number, citizen_name 
-        FROM tokens 
-        WHERE service_id = ? AND status = 'WAITING' 
-        ORDER BY created_at ASC 
-        LIMIT 1
-    `;
-
-    db.execute(findOldestSql, [service_id], (err, results) => {
-        if (err) {
-            return res.status(500).json({ error: "Database error while fetching queue", details: err.message });
-        }
-
-        // Check if there are any waiting tokens left in the queue
-        if (results.length === 0) {
-            return res.status(404).json({ success: false, message: "No waiting tokens in the queue for this service." });
-        }
-
-        const nextToken = results[0];
-
-        // Step 2: Update that token's status to 'CALLED' and assign counter & staff
-        const updateSql = `
-            UPDATE tokens 
-            SET status = 'CALLED', 
-                counter_id = ?, 
-                staff_id = ?, 
-                called_at = CURRENT_TIMESTAMP 
-            WHERE token_id = ?
-        `;
-
-        db.execute(updateSql, [counter_id, staff_id, nextToken.token_id], (err, updateResult) => {
-            if (err) {
-                return res.status(500).json({ error: "Failed to update token status", details: err.message });
-            }
-
-            // Step 3: Send back the called token details to the staff dashboard
-            res.json({
-                success: true,
-                message: "Token called successfully",
-                data: {
-                    token_id: nextToken.token_id,
-                    token_number: nextToken.token_number,
-                    citizen_name: nextToken.citizen_name,
-                    counter_id: counter_id
-                }
-            });
-        });
-    });
+    await conn.execute(
+      `UPDATE tokens SET status = 'CALLED', counter_id = ?, staff_id = ?, called_at = CURRENT_TIMESTAMP
+       WHERE token_id = ?`, [counter_id, req.staff.id, rows[0].token_id]);
+    await conn.commit();
+    res.json({ success: true, data: { ...rows[0], counter_id: Number(counter_id), called_at: Date.now() } });
+  } catch (e) {
+    await conn.rollback().catch(() => {});
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  } finally {
+    conn.release();
+  }
 });
-// 5. POST Complete Token Route (Step 9)
-app.post('/api/tokens/complete', (req, res) => {   // Handles POST requests when staff finish serving a citizen.
-    const { token_id } = req.body; // Extract token ID from the request body.
 
-    if (!token_id) { // Validate that token ID is provided.
-        return res.status(400).json({ error: "Token ID is required" });
+// "complete" and "no-show" share one handler.
+// Only the staff member who called the token (or an ADMIN) may close it.
+const closeToken = (newStatus) => async (req, res) => {
+  const { token_id } = req.body || {};
+  if (!token_id) return res.status(400).json({ success: false, error: 'Token ID is required' });
+  const isAdmin = req.staff.role === 'ADMIN';
+  try {
+    const [r] = await pdb.execute(
+      `UPDATE tokens SET status = ?, completed_at = CURRENT_TIMESTAMP
+       WHERE token_id = ? AND status = 'CALLED'${isAdmin ? '' : ' AND staff_id = ?'}`,
+      isAdmin ? [newStatus, token_id] : [newStatus, token_id, req.staff.id]);
+    if (!r.affectedRows) {
+      return res.status(403).json({ success: false, message: "Token not found, not in 'CALLED' status, or called by another staff member." });
     }
+    res.json({ success: true, data: { token_id, status: newStatus } });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+};
+app.post('/api/tokens/complete', requireAuth, closeToken('COMPLETED'));
+app.post('/api/tokens/no-show', requireAuth, closeToken('NO_SHOW'));
 
-    // SQL statement to update the token status to COMPLETED and record the timestamp
-    const completeSql = `
-        UPDATE tokens 
-        SET status = 'COMPLETED', 
-            completed_at = CURRENT_TIMESTAMP 
-        WHERE token_id = ? AND status = 'CALLED'
-    `;
+// Staff screen data: waiting counts per service, the waiting list, and this staff member's current token.
+app.get('/api/queue', requireAuth, async (req, res) => {
+  const sid = Number(req.query.service_id), cid = Number(req.query.counter_id);
+  if (!Number.isInteger(sid) || sid < 1 || !Number.isInteger(cid) || cid < 1) {
+    return res.status(400).json({ success: false, error: 'service_id and counter_id are required' });
+  }
+  try {
+    const [countRows] = await pdb.execute(
+      `SELECT s.service_id, COUNT(t.token_id) AS n
+       FROM services s LEFT JOIN tokens t ON t.service_id = s.service_id AND t.status = 'WAITING'
+       WHERE s.is_active = TRUE GROUP BY s.service_id`);
+    const counts = {};
+    countRows.forEach((r) => { counts[r.service_id] = Number(r.n); });
 
-    db.execute(completeSql, [token_id], (err, result) => {
-        if (err) {
-            return res.status(500).json({ error: "Database error while completing token", details: err.message });
-        }
+    const [waiting] = await pdb.execute(
+      `SELECT token_id, token_number, citizen_name, TIMESTAMPDIFF(MINUTE, created_at, NOW()) AS waited_minutes
+       FROM tokens WHERE service_id = ? AND status = 'WAITING' ORDER BY created_at, token_id`, [sid]);
 
-        // Check if any row was actually updated (ensures it was in 'CALLED' state first)
-        if (result.affectedRows === 0) {
-            return res.status(400).json({ success: false, message: "Token not found or is not currently in 'CALLED' status." });
-        }
+    const [serving] = await pdb.execute(
+      `SELECT t.token_id, t.token_number, t.citizen_name, t.citizen_phone, t.called_at, s.service_name
+       FROM tokens t JOIN services s ON s.service_id = t.service_id
+       WHERE t.status = 'CALLED' AND t.counter_id = ? AND t.staff_id = ? LIMIT 1`, [cid, req.staff.id]);
 
-        res.json({
-            success: true,
-            message: "Token marked as completed successfully",
-            data: {
-                token_id: token_id,
-                status: "COMPLETED"
-            }
-        });
-    });
+    res.json({ success: true, data: { counts, waiting, serving: serving[0] || null } });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
 });
-// 5. Start Server
-app.listen(3000, () => {   // listen() is a method that starts the server and listens for incoming requests on the specified port (3000 in this case). The callback function is executed once the server is up and running, logging a message to the console.
-    console.log("Server running on port 3000");
+
+// Ring the citizen's screen again.
+app.post('/api/tokens/recall', requireAuth, async (req, res) => {
+  const { token_id } = req.body || {};
+  if (!token_id) return res.status(400).json({ success: false, error: 'Token ID is required' });
+  const isAdmin = req.staff.role === 'ADMIN';
+  try {
+    const [r] = await pdb.execute(
+      `UPDATE tokens SET recalls = recalls + 1
+       WHERE token_id = ? AND status = 'CALLED'${isAdmin ? '' : ' AND staff_id = ?'}`,
+      isAdmin ? [token_id] : [token_id, req.staff.id]);
+    if (!r.affectedRows) return res.status(403).json({ success: false, message: 'Token not found or called by another staff member.' });
+    res.json({ success: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+app.listen(3000, () => {
+  console.log('Server running on port 3000');
 });

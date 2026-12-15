@@ -1,51 +1,114 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Government Service Token Portal</title>
-    <!-- Tailwind CSS Script for styling -->
-    <script src="https://cdn.tailwindcss.com"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivicQueue</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@600&family=Noto+Sans+Devanagari:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
-<body class="bg-gray-950 text-gray-100 min-h-screen flex items-center justify-center p-4">
-    <div class="max-w-md w-full bg-gray-900 border border-gray-800 rounded-xl p-6 shadow-xl space-y-6">
-        <div>
-            <span class="px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">Citizen Portal</span>
-            <h1 class="text-xl font-bold text-white mt-2">Generate Service Token</h1>
-            <p class="text-xs text-gray-400 mt-1">Select a government service and enter your details to join the queue.</p>
-        </div>
+<body>
+<header class="top"><div class="top-in">
+  <a class="brand" href="./"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#C8102E"/><path d="M9 14h10M15 9l5 5-5 5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>CivicQueue</a>
+  <div class="seg" role="group" aria-label="Language"><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="ne" lang="ne" aria-pressed="false">नेपाली</button></div>
+</div></header>
 
-        <!-- Token Generation Form -->
-        <form id="tokenForm" class="space-y-4">
-            <div>
-                <label class="block text-xs font-medium text-gray-300 mb-1">Full Name</label>
-                <input type="text" id="citizen_name" required class="w-full px-3 py-2 bg-gray-950 border border-gray-800 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500" placeholder="e.g. Sita Sharma">
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-gray-300 mb-1">Phone Number</label>
-                <input type="text" id="citizen_phone" required class="w-full px-3 py-2 bg-gray-950 border border-gray-800 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500" placeholder="e.g. 9812345678">
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-gray-300 mb-1">Select Service</label>
-                <select id="service_id" required class="w-full px-3 py-2 bg-gray-950 border border-gray-800 rounded-lg text-sm text-white focus:outline-none focus:border-blue-500">
-                    <option value="">Loading services...</option>
-                </select>
-            </div>
-            <button type="submit" class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg text-sm transition-colors cursor-pointer">
-                Get Token
-            </button>
-        </form>
+<div class="a11y"><div class="a11y-in" role="group" aria-label="Accessibility">
+  <span data-i18n="textSize">Text size</span>
+  <button type="button" class="chip" id="smaller" data-i18n-aria="smaller" aria-label="Smaller text">A−</button>
+  <button type="button" class="chip" id="larger" data-i18n-aria="larger" aria-label="Larger text" style="font-size:1.0625rem">A+</button>
+  <button type="button" class="chip" id="contrast" aria-pressed="false" data-i18n="contrast">High contrast</button>
+</div></div>
 
-        <!-- Success Result Box (Hidden by default) -->
-        <div id="resultBox" class="hidden p-4 bg-emerald-950/30 border border-emerald-800/40 rounded-lg space-y-2 text-xs">
-            <div class="font-bold text-emerald-300 text-sm">Token Generated Successfully! 🎉</div>
-            <div><strong>Token Number:</strong> <span id="resTokenNum" class="text-white font-mono text-sm"></span></div>
-            <div><strong>Queue Position:</strong> <span id="resQueuePos" class="text-white font-bold"></span></div>
-            <p class="text-[10px] text-gray-400 pt-1">Please note down your token number or keep this screen open.</p>
-        </div>
+<main class="wrap">
+
+  <!-- 1. FORM -->
+  <section id="view-form" aria-labelledby="h-form">
+    <p class="office" data-i18n="office"></p>
+    <h1 id="h-form" data-i18n="title"></h1>
+    <p class="lead" data-i18n="lead"></p>
+    <form id="form" class="stack" novalidate>
+      <div>
+        <label class="lbl" for="name" data-i18n="name"></label>
+        <input class="inp" id="name" type="text" autocomplete="name" data-i18n-ph="namePh" aria-describedby="err-name">
+        <p class="err" id="err-name" hidden></p>
+      </div>
+      <div>
+        <label class="lbl" for="phone" data-i18n="phone"></label>
+        <input class="inp" id="phone" type="tel" inputmode="numeric" autocomplete="tel" data-i18n-ph="phonePh" aria-describedby="err-phone">
+        <p class="err" id="err-phone" hidden></p>
+      </div>
+      <fieldset>
+        <legend class="lbl" data-i18n="service"></legend>
+        <div id="svc-list"></div>
+        <p class="err" id="err-service" hidden></p>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="sms" checked><span data-i18n="sms"></span></label>
+      <p class="err" id="form-error" role="alert" hidden></p>
+      <button class="btn btn-primary" id="submit" type="submit" data-i18n="submit"></button>
+    </form>
+    <div class="strip" id="strip" hidden>
+      <span><span class="dot"></span><span id="strip-label"></span> <b id="strip-now"></b></span>
+      <span id="strip-wait"></span>
     </div>
+  </section>
 
-    <!-- Link to the separate JavaScript file -->
-    <script src="script.js"></script>
+  <!-- 2. TICKET -->
+  <section id="view-ticket" class="stack" aria-labelledby="h-ticket" hidden>
+    <p class="pill"><span id="h-ticket" tabindex="-1" data-i18n="issued"></span></p>
+    <p class="warn" id="live-warn" role="status" hidden data-i18n="liveLost"></p>
+    <div class="card ticket">
+      <div class="t-top">
+        <div class="k" data-i18n="yourToken"></div>
+        <div class="t-no" id="tk-no"></div>
+        <div id="tk-svc"></div>
+      </div>
+      <div class="perf" aria-hidden="true"><i></i></div>
+      <div class="stats">
+        <div><div class="k" data-i18n="position"></div><div class="v" id="tk-pos"></div></div>
+        <div><div class="k" data-i18n="ahead"></div><div class="v" id="tk-ahead"></div></div>
+        <div><div class="k" data-i18n="wait"></div><div class="v sm" id="tk-wait"></div></div>
+      </div>
+      <div class="t-qr" id="qr-wrap"><div id="qr"></div><p style="margin:0" data-i18n="qrNote"></p></div>
+    </div>
+    <div class="steps" id="tk-steps" aria-hidden="true">
+      <div class="step on"><i></i><span data-i18n="waiting"></span></div>
+      <div class="step"><i></i><span data-i18n="called"></span></div>
+      <div class="step"><i></i><span data-i18n="completed"></span></div>
+    </div>
+    <p class="card sms" id="tk-sms" style="margin:0"></p>
+    <button class="btn btn-danger" id="leave" type="button" data-i18n="leave"></button>
+  </section>
+
+  <!-- 3. YOUR TURN -->
+  <section id="view-turn" class="stack" aria-labelledby="h-turn" hidden>
+    <div class="turn">
+      <div class="bell"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17h12l-1.5-2v-4.5a4.5 4.5 0 0 0-9 0V15L6 17zM10 20a2 2 0 0 0 4 0"/></svg></div>
+      <h2 class="kick" id="h-turn" style="margin:.5rem 0 0;font-size:.8125rem" data-i18n="turnKick"></h2>
+      <div class="ctr" id="turn-ctr"></div>
+      <div class="tok" id="turn-no"></div>
+    </div>
+    <p class="card note" id="turn-body" style="margin:0"></p>
+    <p class="warn" id="turn-ack" style="background:var(--green-bg);border-color:var(--green-ink);color:var(--green-ink)" hidden data-i18n="onWayDone"></p>
+    <button class="btn btn-primary" id="ontheway" type="button" data-i18n="onWay"></button>
+    <button class="btn btn-outline" id="cant" type="button" data-i18n="cantMake"></button>
+  </section>
+
+  <!-- 4. DONE -->
+  <section id="view-done" class="stack" hidden>
+    <p class="lead" id="done-msg" tabindex="-1" style="margin:0;font-size:1.25rem;color:var(--ink)"></p>
+    <button class="btn btn-primary" id="new" type="button" data-i18n="newToken"></button>
+  </section>
+</main>
+
+<div id="live" class="sr" role="status" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/lang.js"></script>
+<script src="js/api.js"></script>
+<script src="js/customer.js"></script>
 </body>
 </html>
