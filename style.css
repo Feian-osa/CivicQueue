@@ -129,3 +129,27 @@ body.hc .bell{background:#fff;color:#000;outline:3px solid #fff}
 .next{padding:.1875rem .5rem;border-radius:.375rem;background:var(--crimson-bg);color:var(--crimson);font-size:.6875rem;font-weight:600}
 .panel .btn-primary{margin-top:auto;min-height:3.5rem}
 .list+.btn{margin-top:1rem}
+
+/* multiple tokens + kiosk */
+.hint{margin:0;padding:.75rem 1rem;border-radius:.75rem;background:var(--tint);color:var(--navy);font-size:.8125rem;font-weight:600;line-height:1.5}
+body.hc .hint{border:1.5px solid #000}
+.active-note{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:1rem;padding:.75rem 1rem;font-size:.875rem;font-weight:600}
+.print-only{display:none}
+body.kiosk{-webkit-user-select:none;user-select:none}
+
+/* print: only the ticket, sized for an 80 mm receipt printer (also fine on A4) */
+@media print{
+  @page{margin:5mm}
+  body{background:#fff}
+  .top,.a11y,#view-form,#view-turn,#view-done,#live{display:none!important}
+  #view-ticket>:not(.ticket){display:none!important}
+  .wrap{max-width:none;padding:0}
+  .ticket{width:80mm;margin:0;border:1px solid #000;border-radius:0}
+  .perf{display:none}
+  .t-top{border-bottom:1px dashed #000}
+  .t-no{font-size:2.25rem}
+  .print-only{display:block!important}
+  .ph{padding:3mm 4mm;text-align:center;border-bottom:1px dashed #000}
+  .pf{padding:3mm 4mm;text-align:center;font-size:.75rem;border-top:1px dashed #000}
+  .t-qr{border-top:0}
+}

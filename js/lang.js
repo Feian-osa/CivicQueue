@@ -27,7 +27,12 @@ window.CQ_I18N = {
     doneCancelled: 'You left the queue. You can get a new token any time.',
     doneNoShow: 'This token was skipped because you didn’t arrive. You can get a new one.',
     newToken: 'Get a new token',
-    nowServing: 'Now serving', waitingCount: 'waiting'
+    nowServing: 'Now serving', waitingCount: 'waiting',
+    another: 'Get another token', activePrefix: 'Active token', view: 'View',
+    keepNote: 'Your earlier token {n} stays in the queue. Take a screenshot or scan its QR code to keep following it.',
+    print: 'Print ticket', done: 'Done', issuedAt: 'Issued',
+    resetIn: 'Starting over in {s}s. Print or scan the QR code first.',
+    printKeep: 'Keep this ticket. We’ll call your number.'
   },
   ne: {
     textSize: 'अक्षर साइज', smaller: 'अक्षर सानो', larger: 'अक्षर ठूलो', contrast: 'उच्च कन्ट्रास्ट',
@@ -56,7 +61,12 @@ window.CQ_I18N = {
     doneCancelled: 'तपाईंले लाइन छोड्नुभयो। जुनसुकै बेला नयाँ टोकन लिन सक्नुहुन्छ।',
     doneNoShow: 'तपाईं नआएकाले यो टोकन छोडिएको छ। नयाँ टोकन लिन सक्नुहुन्छ।',
     newToken: 'नयाँ टोकन लिनुहोस्',
-    nowServing: 'अहिले सेवा हुँदै', waitingCount: 'जना पर्खँदै'
+    nowServing: 'अहिले सेवा हुँदै', waitingCount: 'जना पर्खँदै',
+    another: 'अर्को टोकन लिनुहोस्', activePrefix: 'सक्रिय टोकन', view: 'हेर्नुहोस्',
+    keepNote: 'तपाईंको अघिल्लो टोकन {n} लाइनमा नै रहन्छ। फेरि हेर्न स्क्रिनसट लिनुहोस् वा त्यसको QR कोड स्क्यान गर्नुहोस्।',
+    print: 'टिकट प्रिन्ट गर्नुहोस्', done: 'सकियो', issuedAt: 'जारी भएको',
+    resetIn: '{s} सेकेन्डमा नयाँ सुरु हुन्छ। पहिले प्रिन्ट गर्नुहोस् वा QR कोड स्क्यान गर्नुहोस्।',
+    printKeep: 'यो टिकट सुरक्षित राख्नुहोस्। हामी तपाईंको नम्बर बोलाउँछौं।'
   },
   // Backend returns English service names; map them here for Nepali.
   svcNe: {
