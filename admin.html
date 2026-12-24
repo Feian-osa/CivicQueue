@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivicQueue · Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top s-top"><div class="top-in">
+  <span class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#C8102E"/><path d="M9 14h10M15 9l5 5-5 5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>CivicQueue · Admin</span>
+  <div class="s-tools">
+    <span id="admin-name"></span>
+    <a class="chip" href="staff.html">Queue view</a>
+    <a class="chip" href="display.html" target="_blank" rel="noopener">Open display board</a>
+    <button class="chip" id="logout" type="button">Log out</button>
+  </div>
+</div></header>
+
+<main class="s-wrap">
+  <p class="hint" id="note" role="status" hidden style="margin-bottom:1rem"></p>
+  <div class="tabs" role="group" aria-label="Admin sections">
+    <button class="tab" type="button" data-tab="staff" aria-pressed="true">Employees</button>
+    <button class="tab" type="button" data-tab="report" aria-pressed="false">Daily report</button>
+    <button class="tab" type="button" data-tab="audit" aria-pressed="false">Activity log</button>
+  </div>
+
+  <!-- EMPLOYEES -->
+  <section id="tab-staff" class="a-grid">
+    <div class="card a-card">
+      <h2>Employees</h2>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Counter</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead>
+        <tbody id="staff-rows"></tbody>
+      </table></div>
+    </div>
+
+    <form class="card a-card a-form" id="staff-form" novalidate>
+      <h2 id="form-title">Add employee</h2>
+      <div><label class="lbl" for="f-name">Full name</label><input class="inp" id="f-name" type="text" autocomplete="off"></div>
+      <div><label class="lbl" for="f-user">Username</label><input class="inp" id="f-user" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+      <div><label class="lbl" for="f-pass" id="pass-label">Password (at least 8 characters)</label><input class="inp" id="f-pass" type="password" autocomplete="new-password"></div>
+      <div><label class="lbl" for="f-role">Role</label>
+        <select class="sel-in" id="f-role"><option value="STAFF">STAFF (works at a counter)</option><option value="ADMIN">ADMIN (manages the system)</option></select></div>
+      <div><label class="lbl" for="f-counter">Counter</label><select class="sel-in" id="f-counter"></select></div>
+      <label class="check" id="active-row" hidden><input type="checkbox" id="f-active" checked><span>Account is active</span></label>
+      <p class="err" id="form-msg" role="alert" hidden></p>
+      <button class="btn btn-primary" id="save" type="submit">Add employee</button>
+      <button class="btn btn-outline" id="cancel" type="button" hidden>Cancel</button>
+    </form>
+  </section>
+
+  <!-- DAILY REPORT -->
+  <section id="tab-report" hidden>
+    <div class="a-form" style="flex-direction:row;align-items:end;margin-bottom:1.25rem">
+      <div><label class="lbl" for="r-date">Date</label><input class="inp" id="r-date" type="date" style="width:auto"></div>
+    </div>
+    <div class="stat-grid" id="stats"></div>
+    <h2 class="a-sub">By employee</h2>
+    <div class="card a-card" style="padding:.5rem 1rem"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>Employee</th><th>Counter</th><th>Completed</th><th>No-shows</th><th>Average service time</th></tr></thead>
+      <tbody id="per-staff"></tbody></table></div></div>
+    <h2 class="a-sub">All tokens</h2>
+    <div class="card a-card" style="padding:.5rem 1rem"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>Token</th><th>Service</th><th>Status</th><th>Served by</th><th>Counter</th><th>Issued</th><th>Called</th><th>Finished</th></tr></thead>
+      <tbody id="tokens"></tbody></table></div></div>
+    <p class="muted" style="font-size:.8125rem">The report shows no citizen names or phone numbers.</p>
+  </section>
+
+  <!-- ACTIVITY LOG -->
+  <section id="tab-audit" hidden>
+    <div class="card a-card" style="padding:.5rem 1rem"><div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>When</th><th>Who</th><th>Action</th><th>About</th><th>Details</th></tr></thead>
+      <tbody id="audit-rows"></tbody></table></div></div>
+    <p class="muted" style="font-size:.8125rem">The latest 200 actions. Entries can be added but never edited or deleted from this system.</p>
+  </section>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/admin.js"></script>
+</body>
+</html>

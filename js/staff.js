@@ -21,6 +21,7 @@
   function render() {
     const c = st.counter, s = st.serving, closed = !!c && c.status === 'CLOSED';
     $('#staff-name').textContent = me.name;
+    $('#admin-link').hidden = me.role !== 'ADMIN';
 
     const pill = $('#counter-pill');
     pill.className = 'pill ' + (!c ? 'closed' : c.status.toLowerCase());

@@ -2,7 +2,7 @@
 window.CQ_CONFIG = {
   // true  = runs with fake data stored in your browser (no backend needed)
   // false = talks to your Express server
-  USE_MOCK: true,
+  USE_MOCK: false,
   API_BASE: 'http://localhost:3000',   // use '' if Express serves these files itself
   POLL_MS: 5000,                       // how often the citizen/staff screens refresh
 

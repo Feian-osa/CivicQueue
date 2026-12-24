@@ -39,6 +39,7 @@
     return body;
   }
   const post = (path, data) => http(path, { method: 'POST', body: JSON.stringify(data || {}) });
+  const patch = (path, data) => http(path, { method: 'PATCH', body: JSON.stringify(data || {}) });
 
   const real = {
     async login(username, password) {
@@ -59,7 +60,15 @@
     noShow:       async (id) => (await post('/api/tokens/no-show', { token_id: id })).data,
     recall:       async (id) => (await post('/api/tokens/recall', { token_id: id })).data,
     closeCounter: () => post('/api/counter/close'),
-    openCounter:  () => post('/api/counter/open')
+    openCounter:  () => post('/api/counter/open'),
+    // waiting-room display board (public, no personal data)
+    board:        async () => (await http('/api/board')).data,
+    // admin only (the server checks the role on every call)
+    adminStaff:       async () => (await http('/api/admin/staff')).data,
+    adminCreateStaff: async (b) => (await post('/api/admin/staff', b)).data,
+    adminUpdateStaff: async (id, b) => (await patch(`/api/admin/staff/${id}`, b)).data,
+    adminReport:      async (date) => (await http('/api/admin/report' + (date ? `?date=${encodeURIComponent(date)}` : ''))).data,
+    adminAudit:       async () => (await http('/api/admin/audit')).data
   };
 
   // ---------- mock server (same rules as the real one) ----------
@@ -134,7 +143,22 @@
     return { token_id: t.token_id, status, next };
   }
 
+  const needsRealServer = async () => { throw fail('The admin page needs the real server. In js/config.js set USE_MOCK to false.', 400); };
+
   const mock = {
+    adminStaff: needsRealServer, adminCreateStaff: needsRealServer, adminUpdateStaff: needsRealServer,
+    adminReport: needsRealServer, adminAudit: needsRealServer,
+    async board() {
+      await sleep(60); const s = load();
+      return {
+        counters: Object.keys(s.counters).map((id) => {
+          const c = s.counters[id], t = s.tokens.find((x) => x.status === 'CALLED' && x.counter_id === Number(id));
+          const alive = c.status !== 'CLOSED' && Date.now() - c.seen < ALIVE_MS;
+          return { name: cname(id), token_number: t ? t.token_number : null, state: t ? 'SERVING' : alive ? 'FREE' : 'CLOSED' };
+        }),
+        next: waiting(s).slice(0, 6).map((t) => t.token_number), waiting: waiting(s).length, open_counters: openCount(s)
+      };
+    },
     async login(username, password) {
       await sleep(300);
       const u = MOCK_USERS[username];

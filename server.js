@@ -29,9 +29,17 @@ const ALIVE = `status IN ('OPEN','BUSY') AND last_seen >= NOW() - INTERVAL ${COU
 // ======================= helpers =======================
 const serverError = (res, e) => { console.error(e); res.status(500).json({ success: false, error: 'Server error' }); };
 
+// Who did what, and when. Never blocks the real action if writing the log fails.
+async function audit(staffId, action, target = null, details = null) {
+  try {
+    await pdb.execute('INSERT INTO audit_log (staff_id, action, target, details) VALUES (?, ?, ?, ?)',
+      [staffId, action, target, details]);
+  } catch (e) { console.error('Audit log failed:', e.message); }
+}
+
 async function loadStaff(id) {
   const [rows] = await pdb.execute(
-    `SELECT s.staff_id, s.full_name, s.role, s.counter_id, c.counter_number, c.status AS counter_status
+    `SELECT s.staff_id, s.full_name, s.role, s.is_active, s.counter_id, c.counter_number, c.status AS counter_status
      FROM staff s LEFT JOIN counters c ON c.counter_id = s.counter_id WHERE s.staff_id = ?`, [id]);
   return rows[0] || null;
 }
@@ -77,7 +85,8 @@ async function cleanupOldTokens() {
 // ======================= LOGIN (authentication) =======================
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10); // keeps timing equal when the username doesn't exist
 const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
+  // only FAILED attempts count (10 per 15 minutes per computer), so a morning rush of staff logging in is never blocked
+  windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false,
   message: { success: false, error: 'Too many attempts. Try again in 15 minutes.' }
 });
 const publicLimiter = rateLimit({
@@ -92,11 +101,14 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
   }
   try {
     const [rows] = await pdb.execute(
-      `SELECT s.staff_id, s.full_name, s.password_hash, s.role, s.counter_id, c.counter_number
+      `SELECT s.staff_id, s.full_name, s.password_hash, s.role, s.is_active, s.counter_id, c.counter_number
        FROM staff s LEFT JOIN counters c ON c.counter_id = s.counter_id WHERE s.username = ?`, [username.trim()]);
     const user = rows[0];
     const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
-    if (!user || !ok) return res.status(401).json({ success: false, error: 'Invalid username or password' });
+    if (!user || !ok || !user.is_active) {      // a disabled account gets the same answer as a wrong password
+      await audit(user ? user.staff_id : null, 'LOGIN_FAILED', username.trim().slice(0, 50));
+      return res.status(401).json({ success: false, error: 'Invalid username or password' });
+    }
 
     // Sitting down at the desk opens the counter (BUSY if a citizen is still being served from before).
     if (user.counter_id) {
@@ -105,6 +117,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
            status = CASE WHEN EXISTS (SELECT 1 FROM tokens WHERE staff_id = ? AND status = 'CALLED') THEN 'BUSY' ELSE 'OPEN' END
          WHERE counter_id = ?`, [user.staff_id, user.counter_id]);
     }
+    await audit(user.staff_id, 'LOGIN');
     const token = jwt.sign(
       { sub: String(user.staff_id), name: user.full_name, role: user.role }, JWT_SECRET, { expiresIn: '8h' });
     res.json({ success: true, data: { token, staff: {
@@ -113,17 +126,21 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
 });
 
 // ======================= PERMISSION CHECKS (authorization) =======================
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   const h = req.headers.authorization || '';
   const token = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!token) return res.status(401).json({ success: false, error: 'Login required' });
+  let p;
+  try { p = jwt.verify(token, JWT_SECRET); }
+  catch (_) { return res.status(401).json({ success: false, error: 'Session expired. Please log in again.' }); }
   try {
-    const p = jwt.verify(token, JWT_SECRET);
-    req.staff = { id: Number(p.sub), name: p.name, role: p.role };
+    // Role and "active" come from the database on every request, so disabling an account or
+    // changing a role takes effect immediately, not when the 8-hour login expires.
+    const me = await loadStaff(Number(p.sub));
+    if (!me || !me.is_active) return res.status(401).json({ success: false, error: 'This account is not active. Contact an admin.' });
+    req.staff = { id: me.staff_id, name: me.full_name, role: me.role };
     next();
-  } catch (_) {
-    res.status(401).json({ success: false, error: 'Session expired. Please log in again.' });
-  }
+  } catch (e) { serverError(res, e); }
 }
 const requireRole = (...roles) => (req, res, next) =>
   roles.includes(req.staff.role) ? next()
@@ -150,6 +167,7 @@ app.post('/api/auth/logout', requireAuth, async (req, res) => {
       }
       await pdb.execute("UPDATE counters SET status = 'CLOSED' WHERE counter_id = ?", [me.counter_id]);
     }
+    await audit(req.staff.id, 'LOGOUT');
     res.json({ success: true });
   } catch (e) { serverError(res, e); }
 });
@@ -291,6 +309,7 @@ app.post('/api/tokens/call', requireAuth, requireCounter, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Nobody is waiting right now.' });
     }
     await conn.commit();
+    await audit(req.staff.id, 'CALL', next.token_number, req.counter.name);
     res.json({ success: true, data: next });
   } catch (e) {
     await conn.rollback().catch(() => {});
@@ -310,7 +329,7 @@ const closeToken = (newStatus) => async (req, res) => {
   try {
     await conn.beginTransaction();
     const [rows] = await conn.execute(
-      "SELECT token_id, staff_id, counter_id FROM tokens WHERE token_id = ? AND status = 'CALLED' FOR UPDATE", [token_id]);
+      "SELECT token_id, token_number, staff_id, counter_id FROM tokens WHERE token_id = ? AND status = 'CALLED' FOR UPDATE", [token_id]);
     const t = rows[0];
     if (!t || (req.staff.role !== 'ADMIN' && t.staff_id !== req.staff.id)) {
       await conn.rollback();
@@ -325,6 +344,8 @@ const closeToken = (newStatus) => async (req, res) => {
       if (cs.length && cs[0].status !== 'CLOSED') next = await claimNext(conn, req.staff.id, t.counter_id);
     }
     await conn.commit();
+    await audit(req.staff.id, newStatus === 'COMPLETED' ? 'COMPLETE' : 'NO_SHOW', t.token_number);
+    if (next) await audit(req.staff.id, 'CALL', next.token_number);
     res.json({ success: true, data: { token_id, status: newStatus, next } });
   } catch (e) {
     await conn.rollback().catch(() => {});
@@ -350,6 +371,7 @@ app.post('/api/tokens/recall', requireAuth, async (req, res) => {
       return res.status(409).json({ success: false, message: `Already recalled ${MAX_RECALLS} times. Mark this citizen as a no-show.` });
     }
     await pdb.execute('UPDATE tokens SET recalls = recalls + 1 WHERE token_id = ?', [token_id]);
+    await audit(req.staff.id, 'RECALL', String(token_id), `${t.recalls + 1} of ${MAX_RECALLS}`);
     res.json({ success: true, data: { recalls: t.recalls + 1, max_recalls: MAX_RECALLS } });
   } catch (e) { serverError(res, e); }
 });
@@ -362,13 +384,204 @@ app.post('/api/counter/close', requireAuth, requireCounter, async (req, res) => 
       return res.status(409).json({ success: false, error: 'Finish or mark no-show for your current citizen before closing the counter.' });
     }
     await pdb.execute("UPDATE counters SET status = 'CLOSED' WHERE counter_id = ?", [req.counter.id]);
+    await audit(req.staff.id, 'COUNTER_CLOSE', req.counter.name);
     res.json({ success: true, data: { status: 'CLOSED' } });
   } catch (e) { serverError(res, e); }
 });
 app.post('/api/counter/open', requireAuth, requireCounter, async (req, res) => {
   try {
     await pdb.execute("UPDATE counters SET status = 'OPEN', last_seen = NOW() WHERE counter_id = ?", [req.counter.id]);
+    await audit(req.staff.id, 'COUNTER_OPEN', req.counter.name);
     res.json({ success: true, data: { status: 'OPEN' } });
+  } catch (e) { serverError(res, e); }
+});
+
+
+// ======================= WAITING-ROOM DISPLAY BOARD (public, no personal data) =======================
+const boardLimiter = rateLimit({ windowMs: 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, error: 'Too many requests.' } });
+
+app.get('/api/board', boardLimiter, async (req, res) => {
+  try {
+    const [counters] = await pdb.execute(
+      `SELECT c.counter_number, t.token_number,
+              (c.status IN ('OPEN','BUSY') AND c.last_seen >= NOW() - INTERVAL ${COUNTER_ALIVE_SECONDS} SECOND) AS alive
+       FROM counters c LEFT JOIN tokens t ON t.counter_id = c.counter_id AND t.status = 'CALLED'
+       ORDER BY c.counter_id`);
+    const [next] = await pdb.execute("SELECT token_number FROM tokens WHERE status = 'WAITING' ORDER BY token_id LIMIT 6");
+    const [[w]] = await pdb.execute("SELECT COUNT(*) AS n FROM tokens WHERE status = 'WAITING'");
+    res.json({ success: true, data: {
+      counters: counters.map((c) => ({ name: c.counter_number, token_number: c.token_number || null,
+        state: c.token_number ? 'SERVING' : Number(c.alive) ? 'FREE' : 'CLOSED' })),
+      next: next.map((n) => n.token_number), waiting: Number(w.n),
+      open_counters: counters.filter((c) => Number(c.alive)).length } });
+  } catch (e) { serverError(res, e); }
+});
+
+// ======================= ADMIN ROUTES (ADMIN role only) =======================
+const adminOnly = [requireAuth, requireRole('ADMIN')];
+const USERNAME_RE = /^[a-z0-9_.-]{3,50}$/i;
+const cleanName = (v) => (typeof v === 'string' ? v.trim() : '');
+const badRequest = (res, error) => res.status(400).json({ success: false, error });
+
+async function counterOwner(counterId, exceptStaffId = 0) {
+  const [r] = await pdb.execute('SELECT full_name FROM staff WHERE counter_id = ? AND staff_id <> ?', [counterId, exceptStaffId]);
+  return r[0] ? r[0].full_name : null;
+}
+async function counterExists(counterId) {
+  const [r] = await pdb.execute('SELECT 1 FROM counters WHERE counter_id = ?', [counterId]);
+  return r.length > 0;
+}
+
+app.get('/api/admin/staff', ...adminOnly, async (req, res) => {
+  try {
+    const [staff] = await pdb.execute(
+      `SELECT s.staff_id, s.full_name, s.username, s.role, s.is_active, s.created_at, s.counter_id, c.counter_number AS counter_name
+       FROM staff s LEFT JOIN counters c ON c.counter_id = s.counter_id ORDER BY s.staff_id`);
+    const [counters] = await pdb.execute('SELECT counter_id, counter_number AS name FROM counters ORDER BY counter_id');
+    res.json({ success: true, data: { staff, counters } });
+  } catch (e) { serverError(res, e); }
+});
+
+app.post('/api/admin/staff', ...adminOnly, async (req, res) => {
+  const b = req.body || {};
+  const name = cleanName(b.full_name), username = cleanName(b.username), role = b.role || 'STAFF';
+  const counterId = b.counter_id === undefined || b.counter_id === null || b.counter_id === '' ? null : Number(b.counter_id);
+  if (!name || name.length > 100) return badRequest(res, 'Enter the full name (up to 100 characters).');
+  if (!USERNAME_RE.test(username)) return badRequest(res, 'Username: 3 to 50 letters, numbers, dots, dashes or underscores. No spaces.');
+  if (typeof b.password !== 'string' || b.password.length < 8 || Buffer.byteLength(b.password) > 72) {
+    return badRequest(res, 'Password must be 8 to 72 characters.');
+  }
+  if (!['STAFF', 'ADMIN'].includes(role)) return badRequest(res, 'Role must be STAFF or ADMIN.');
+  if (counterId !== null && role === 'ADMIN') return badRequest(res, 'Admins do not sit at a counter.');
+  try {
+    if (counterId !== null) {
+      if (!Number.isInteger(counterId) || !(await counterExists(counterId))) return badRequest(res, 'That counter does not exist.');
+      const owner = await counterOwner(counterId);
+      if (owner) return res.status(409).json({ success: false, error: `That counter already belongs to ${owner}.` });
+    }
+    const hash = await bcrypt.hash(b.password, 12);
+    const [r] = await pdb.execute(
+      'INSERT INTO staff (full_name, username, password_hash, role, counter_id) VALUES (?, ?, ?, ?, ?)',
+      [name, username, hash, role, counterId]);
+    await audit(req.staff.id, 'STAFF_CREATE', username, `role ${role}${counterId ? ', counter ' + counterId : ''}`);
+    res.status(201).json({ success: true, data: { staff_id: r.insertId } });
+  } catch (e) {
+    if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({ success: false, error: 'That username is already taken.' });
+    serverError(res, e);
+  }
+});
+
+app.patch('/api/admin/staff/:id', ...adminOnly, async (req, res) => {
+  const id = Number(req.params.id), b = req.body || {};
+  if (!Number.isInteger(id) || id < 1) return badRequest(res, 'Invalid staff member.');
+  const conn = await pdb.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.execute('SELECT * FROM staff WHERE staff_id = ? FOR UPDATE', [id]);
+    const cur = rows[0];
+    if (!cur) { await conn.rollback(); return res.status(404).json({ success: false, error: 'Staff member not found.' }); }
+
+    const fail = async (status, error) => { await conn.rollback(); return res.status(status).json({ success: false, error }); };
+    const sets = [], vals = [], notes = [];
+    let role = cur.role, active = !!cur.is_active, counter = cur.counter_id;
+
+    if ('full_name' in b) {
+      const n = cleanName(b.full_name);
+      if (!n || n.length > 100) return fail(400, 'Enter the full name (up to 100 characters).');
+      sets.push('full_name = ?'); vals.push(n); notes.push('name');
+    }
+    if ('role' in b) {
+      if (!['STAFF', 'ADMIN'].includes(b.role)) return fail(400, 'Role must be STAFF or ADMIN.');
+      if (id === req.staff.id && b.role !== cur.role) return fail(400, 'You cannot change your own role.');
+      role = b.role;
+    }
+    if ('is_active' in b) {
+      active = !!b.is_active;
+      if (id === req.staff.id && !active) return fail(400, 'You cannot disable your own account.');
+    }
+    if (role === 'ADMIN') counter = null;                                   // admins do not sit at a counter
+    else if ('counter_id' in b) counter = b.counter_id === null || b.counter_id === '' ? null : Number(b.counter_id);
+    if (!active) counter = null;                                            // a disabled employee frees the counter
+
+    // never leave the system without an active admin
+    if (cur.role === 'ADMIN' && cur.is_active && (role !== 'ADMIN' || !active)) {
+      const [[o]] = await conn.execute("SELECT COUNT(*) AS n FROM staff WHERE role = 'ADMIN' AND is_active = 1 AND staff_id <> ?", [id]);
+      if (!Number(o.n)) return fail(400, 'There must always be at least one active admin.');
+    }
+    const counterChanges = counter !== cur.counter_id;
+    const roleChanges = role !== cur.role, activeChanges = active !== !!cur.is_active;
+    if (counterChanges || roleChanges || activeChanges) {
+      const [serving] = await conn.execute("SELECT 1 FROM tokens WHERE staff_id = ? AND status = 'CALLED' LIMIT 1", [id]);
+      if (serving.length) return fail(409, `${cur.full_name} is serving a citizen right now. Try again after that token is finished.`);
+    }
+    if (counter !== null && counterChanges) {
+      if (!Number.isInteger(counter) || !(await counterExists(counter))) return fail(400, 'That counter does not exist.');
+      const [taken] = await conn.execute('SELECT full_name FROM staff WHERE counter_id = ? AND staff_id <> ?', [counter, id]);
+      if (taken.length) return fail(409, `That counter already belongs to ${taken[0].full_name}.`);
+    }
+    if (roleChanges) { sets.push('role = ?'); vals.push(role); notes.push(`role ${role}`); }
+    if (activeChanges) { sets.push('is_active = ?'); vals.push(active ? 1 : 0); notes.push(active ? 'enabled' : 'disabled'); }
+    if (counterChanges) { sets.push('counter_id = ?'); vals.push(counter); notes.push(counter ? `counter ${counter}` : 'counter removed'); }
+    if (typeof b.password === 'string' && b.password !== '') {
+      if (b.password.length < 8 || Buffer.byteLength(b.password) > 72) return fail(400, 'Password must be 8 to 72 characters.');
+      sets.push('password_hash = ?'); vals.push(await bcrypt.hash(b.password, 12)); notes.push('password reset');
+    }
+    if (!sets.length) return fail(400, 'Nothing to change.');
+
+    await conn.execute(`UPDATE staff SET ${sets.join(', ')} WHERE staff_id = ?`, [...vals, id]);
+    if (counterChanges && cur.counter_id) await conn.execute("UPDATE counters SET status = 'CLOSED' WHERE counter_id = ?", [cur.counter_id]);
+    await conn.commit();
+    await audit(req.staff.id, 'STAFF_UPDATE', cur.username, notes.join(', '));
+    res.json({ success: true });
+  } catch (e) {
+    await conn.rollback().catch(() => {});
+    serverError(res, e);
+  } finally {
+    conn.release();
+  }
+});
+
+// Daily report. ?date=YYYY-MM-DD (default: today). No names or phone numbers of citizens.
+app.get('/api/admin/report', ...adminOnly, async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : null;
+  try {
+    const [[s]] = await pdb.execute(
+      `SELECT COUNT(*) AS issued, SUM(status = 'COMPLETED') AS completed, SUM(status = 'NO_SHOW') AS no_show,
+              SUM(status = 'CANCELLED') AS cancelled, SUM(status = 'WAITING') AS waiting, SUM(status = 'CALLED') AS serving,
+              ROUND(AVG(TIMESTAMPDIFF(SECOND, created_at, called_at)) / 60, 1) AS avg_wait_min,
+              ROUND(AVG(CASE WHEN status = 'COMPLETED' THEN TIMESTAMPDIFF(SECOND, called_at, completed_at) END) / 60, 1) AS avg_service_min
+       FROM tokens WHERE token_date = COALESCE(?, CURDATE())`, [date]);
+    const [perStaff] = await pdb.execute(
+      `SELECT s.full_name, c.counter_number AS counter_name, SUM(t.status = 'COMPLETED') AS completed, SUM(t.status = 'NO_SHOW') AS no_show,
+              ROUND(AVG(CASE WHEN t.status = 'COMPLETED' THEN TIMESTAMPDIFF(SECOND, t.called_at, t.completed_at) END) / 60, 1) AS avg_service_min
+       FROM tokens t JOIN staff s ON s.staff_id = t.staff_id LEFT JOIN counters c ON c.counter_id = t.counter_id
+       WHERE t.token_date = COALESCE(?, CURDATE()) AND t.status IN ('COMPLETED', 'NO_SHOW')
+       GROUP BY s.staff_id, s.full_name, c.counter_number ORDER BY s.full_name`, [date]);
+    const [tokens] = await pdb.execute(
+      `SELECT t.token_number, sv.service_name, t.status, s.full_name AS staff_name, c.counter_number AS counter_name,
+              t.created_at, t.called_at, t.completed_at
+       FROM tokens t JOIN services sv ON sv.service_id = t.service_id
+       LEFT JOIN staff s ON s.staff_id = t.staff_id LEFT JOIN counters c ON c.counter_id = t.counter_id
+       WHERE t.token_date = COALESCE(?, CURDATE()) ORDER BY t.token_id DESC LIMIT 500`, [date]);
+    const n = (v) => Number(v || 0);
+    res.json({ success: true, data: {
+      summary: { issued: n(s.issued), completed: n(s.completed), no_show: n(s.no_show), cancelled: n(s.cancelled),
+        waiting: n(s.waiting), serving: n(s.serving),
+        avg_wait_min: s.avg_wait_min === null ? null : Number(s.avg_wait_min),
+        avg_service_min: s.avg_service_min === null ? null : Number(s.avg_service_min) },
+      per_staff: perStaff.map((p) => ({ ...p, completed: n(p.completed), no_show: n(p.no_show),
+        avg_service_min: p.avg_service_min === null ? null : Number(p.avg_service_min) })),
+      tokens } });
+  } catch (e) { serverError(res, e); }
+});
+
+app.get('/api/admin/audit', ...adminOnly, async (req, res) => {
+  try {
+    const [rows] = await pdb.execute(
+      `SELECT a.log_id, a.happened_at, s.full_name AS staff_name, a.action, a.target, a.details
+       FROM audit_log a LEFT JOIN staff s ON s.staff_id = a.staff_id ORDER BY a.log_id DESC LIMIT 200`);
+    res.json({ success: true, data: rows });
   } catch (e) { serverError(res, e); }
 });
 
