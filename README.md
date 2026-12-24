@@ -1,4 +1,4 @@
-``markdown
+
 # CivicQueue
 
 A queue and token management system for a government service office. Citizens take a numbered token on their phone or on an office tablet, watch their place in line, and are called to a counter. Counter staff serve citizens one at a time, and an admin manages employees and reviews the day.
