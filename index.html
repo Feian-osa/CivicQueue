@@ -29,6 +29,10 @@
     <p class="office" data-i18n="office"></p>
     <h1 id="h-form" data-i18n="title"></h1>
     <p class="lead" data-i18n="lead"></p>
+    <div class="card active-note" id="active-note" hidden>
+      <span id="active-text"></span>
+      <button class="chip" id="active-view" type="button" data-i18n="view"></button>
+    </div>
     <form id="form" class="stack" novalidate>
       <div>
         <label class="lbl" for="name" data-i18n="name"></label>
@@ -60,6 +64,7 @@
     <p class="pill"><span id="h-ticket" tabindex="-1" data-i18n="issued"></span></p>
     <p class="warn" id="live-warn" role="status" hidden data-i18n="liveLost"></p>
     <div class="card ticket">
+      <div class="print-only ph"><b data-i18n="office"></b></div>
       <div class="t-top">
         <div class="k" data-i18n="yourToken"></div>
         <div class="t-no" id="tk-no"></div>
@@ -72,6 +77,7 @@
         <div><div class="k" data-i18n="wait"></div><div class="v sm" id="tk-wait"></div></div>
       </div>
       <div class="t-qr" id="qr-wrap"><div id="qr"></div><p style="margin:0" data-i18n="qrNote"></p></div>
+      <div class="print-only pf"><span id="tk-time"></span><br><span data-i18n="printKeep"></span></div>
     </div>
     <div class="steps" id="tk-steps" aria-hidden="true">
       <div class="step on"><i></i><span data-i18n="waiting"></span></div>
@@ -79,6 +85,10 @@
       <div class="step"><i></i><span data-i18n="completed"></span></div>
     </div>
     <p class="card sms" id="tk-sms" style="margin:0"></p>
+    <p class="hint" id="keep-note" hidden></p>
+    <p class="hint" id="reset-note" role="status" hidden></p>
+    <button class="btn btn-primary" id="print" type="button" hidden data-i18n="print"></button>
+    <button class="btn btn-outline" id="another" type="button" data-i18n="another"></button>
     <button class="btn btn-danger" id="leave" type="button" data-i18n="leave"></button>
   </section>
 

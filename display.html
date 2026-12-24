@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivicQueue · Now serving</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@600&family=Noto+Sans+Devanagari:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="board-page">
+<header class="b-head">
+  <div class="b-brand"><svg width="36" height="36" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#C8102E"/><path d="M9 14h10M15 9l5 5-5 5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>CivicQueue</div>
+  <div class="b-office">Transport Management Office · <span lang="ne">यातायात व्यवस्था कार्यालय</span></div>
+  <div class="b-clock" id="clock" aria-hidden="true"></div>
+</header>
+
+<main class="b-main">
+  <section aria-labelledby="h-now">
+    <h1 class="b-title" id="h-now">Now serving <small lang="ne">अहिले सेवा हुँदै</small></h1>
+    <div class="b-counters" id="counters"></div>
+  </section>
+  <aside aria-labelledby="h-next">
+    <h2 class="b-title" id="h-next">Next in line <small lang="ne">अर्को पालो</small></h2>
+    <ol class="b-next" id="next"></ol>
+    <p class="b-waiting"><b id="waiting">0</b> waiting <span lang="ne">· पर्खँदै</span></p>
+  </aside>
+</main>
+
+<p class="b-offline" id="offline" role="status" hidden>Connection lost. Retrying… <span lang="ne">जडान टुटेको छ।</span></p>
+<button class="chip b-sound" id="sound" type="button" aria-pressed="false">Turn on sound</button>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/display.js"></script>
+</body>
+</html>
