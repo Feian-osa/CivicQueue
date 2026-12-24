@@ -13,21 +13,21 @@
 <header class="top s-top"><div class="top-in">
   <span class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#C8102E"/><path d="M9 14h10M15 9l5 5-5 5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>CivicQueue · Staff</span>
   <div class="s-tools">
-    <label class="sr" for="counter">Counter</label>
-    <select class="sel" id="counter"></select>
+    <span class="pill" id="counter-pill"></span>
     <span id="staff-name"></span>
+    <button class="chip" id="break" type="button">Close counter</button>
     <button class="chip" id="logout" type="button">Log out</button>
   </div>
 </div></header>
 
 <main class="s-wrap">
-  <p class="warn" id="warn" role="status" hidden style="margin-bottom:1rem">Can’t load the queue. The server may be off, or <code>/api/queue</code> isn’t built yet. Showing what this browser remembers.</p>
-  <div class="tabs" id="tabs" role="group" aria-label="Service queue"></div>
+  <p class="hint" id="note" role="status" hidden style="margin-bottom:1rem"></p>
+  <p class="warn" id="warn" role="status" hidden style="margin-bottom:1rem">Can’t reach the server. Showing the last information received.</p>
 
   <div class="s-grid">
     <section class="card panel" aria-labelledby="h-serving">
       <div class="s-head"><span id="h-serving">NOW SERVING · <span id="s-counter"></span></span><span id="timer" style="font-family:var(--mono)"></span></div>
-      <p class="empty" id="serving-empty">No one at your counter.<br>Call the next token to start.</p>
+      <p class="empty" id="serving-empty"></p>
       <div id="serving-body" style="display:flex;flex-direction:column;flex:1" hidden>
         <div class="big-no" id="s-no"></div>
         <dl class="dl">
@@ -36,7 +36,8 @@
           <div class="wide"><dt>Service</dt><dd id="s-svc"></dd></div>
         </dl>
         <div class="actions">
-          <button class="btn btn-ok" id="done" type="button">Mark completed</button>
+          <button class="btn btn-ok" id="done-next" type="button" style="flex-basis:100%">Complete &amp; call next</button>
+          <button class="btn btn-outline" id="done" type="button">Complete</button>
           <button class="btn btn-danger" id="noshow" type="button">No-show</button>
           <button class="btn btn-outline" id="recall" type="button">Recall</button>
         </div>
@@ -46,13 +47,12 @@
     <section class="card panel" aria-labelledby="h-wait">
       <h2 id="h-wait">Waiting · <span id="w-count">0</span></h2>
       <ul class="list" id="waiting"></ul>
-      <p class="empty" id="w-empty">Nobody is waiting for this service.</p>
+      <p class="empty" id="w-empty">Nobody is waiting.</p>
       <button class="btn btn-primary" id="call" type="button" disabled>Call next token</button>
     </section>
   </div>
 </main>
 
-<div id="msg" class="sr" role="status" aria-live="polite"></div>
 <script src="js/config.js"></script>
 <script src="js/api.js"></script>
 <script src="js/staff.js"></script>

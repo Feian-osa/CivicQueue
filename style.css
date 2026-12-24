@@ -153,3 +153,14 @@ body.kiosk{-webkit-user-select:none;user-select:none}
   .pf{padding:3mm 4mm;text-align:center;font-size:.75rem;border-top:1px dashed #000}
   .t-qr{border-top:0}
 }
+
+/* staff screen: fixed counter, break, combined line */
+.s-top .top-in{height:auto;min-height:4rem;flex-wrap:wrap;padding-top:.5rem;padding-bottom:.5rem}
+.s-tools{flex-wrap:wrap}
+.s-tools .pill{align-self:center}
+.pill.busy{background:var(--tint);color:var(--navy)}
+.pill.closed{background:var(--crimson-bg);color:var(--crimson)}
+body.hc .pill.busy,body.hc .pill.closed{border:1.5px solid #000}
+.chip:disabled{opacity:.55;cursor:not-allowed}
+.row .who{display:flex;flex-direction:column;min-width:0;flex:1}
+.row .who small{color:var(--muted);font-size:.75rem}

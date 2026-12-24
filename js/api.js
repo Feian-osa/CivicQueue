@@ -1,5 +1,6 @@
 // One place for every server call. Pages only use window.CQ_API.
-// USE_MOCK=true  -> fake backend stored in localStorage. Demo staff login: ram_staff / demo1234
+// USE_MOCK=true  -> fake backend stored in the browser. Demo staff logins (password demo1234):
+//                   ram_staff (Counter 1), sita_staff (Counter 2), office_admin (no counter)
 // USE_MOCK=false -> your Express server.
 (() => {
   const C = window.CQ_CONFIG;
@@ -40,26 +41,35 @@
   const post = (path, data) => http(path, { method: 'POST', body: JSON.stringify(data || {}) });
 
   const real = {
-    login: async (username, password) => {
+    async login(username, password) {
       const d = (await post('/api/auth/login', { username, password })).data;
       saveSession(d.token, d.staff);
       return d.staff;
     },
-    services:    async () => (await http('/api/services')).data,
-    createToken: async (p) => (await post('/api/tokens', p)).data,
-    callNext:    async (p) => (await post('/api/tokens/call', p)).data,                // staff id comes from the login token
-    complete:    (id) => post('/api/tokens/complete', { token_id: id }),
-    getToken:    async (id) => (await http(`/api/tokens/${id}`)).data,                 // NEW
-    cancelToken: (id) => post(`/api/tokens/${id}/cancel`),                             // NEW
-    noShow:      (id) => post('/api/tokens/no-show', { token_id: id }),
-    recall:      (id) => post('/api/tokens/recall', { token_id: id }),                 // NEW (needs requireAuth)
-    queue:       async (sid, cid) => (await http(`/api/queue?service_id=${sid}&counter_id=${cid}`)).data, // NEW (needs requireAuth)
-    summary:     async () => (await http('/api/summary')).data                         // NEW (optional)
+    async signOut() { await post('/api/auth/logout'); logout(); },           // closes your counter, then leaves
+    services:     async () => (await http('/api/services')).data,
+    createToken:  async (p) => (await post('/api/tokens', p)).data,
+    getToken:     async (id) => (await http(`/api/tokens/${id}`)).data,
+    cancelToken:  (id) => post(`/api/tokens/${id}/cancel`),
+    summary:      async () => (await http('/api/summary')).data,
+    // staff: the counter always comes from who you are, never from the browser
+    queue:        async () => (await http('/api/queue')).data,
+    callNext:     async () => (await post('/api/tokens/call')).data,
+    complete:     async (id, callNext) => (await post('/api/tokens/complete', { token_id: id, call_next: !!callNext })).data,
+    noShow:       async (id) => (await post('/api/tokens/no-show', { token_id: id })).data,
+    recall:       async (id) => (await post('/api/tokens/recall', { token_id: id })).data,
+    closeCounter: () => post('/api/counter/close'),
+    openCounter:  () => post('/api/counter/open')
   };
 
-  // ---------- mock server ----------
-  const KEY = 'cq_mock_v1';
-  const MOCK_USERS = { ram_staff: { password: 'demo1234', id: 1, name: 'Ram Kumar', role: 'STAFF' } };
+  // ---------- mock server (same rules as the real one) ----------
+  const KEY = 'cq_mock_v2';
+  const ALIVE_MS = 90 * 1000, MAX_RECALLS = 3;
+  const MOCK_USERS = {
+    ram_staff:    { password: 'demo1234', id: 1, name: 'Ram Kumar',    role: 'STAFF', counter_id: 1 },
+    sita_staff:   { password: 'demo1234', id: 2, name: 'Sita Sharma',  role: 'STAFF', counter_id: 2 },
+    office_admin: { password: 'demo1234', id: 3, name: 'Office Admin', role: 'ADMIN', counter_id: null }
+  };
   const SERVICES = [
     { service_id: 1, service_name: 'New Driving License', estimated_duration_minutes: 20 },
     { service_id: 2, service_name: 'License Renewal', estimated_duration_minutes: 15 },
@@ -69,17 +79,21 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const fail = (msg, status) => { const e = new Error(msg); e.status = status; return e; };
   const needLogin = () => { const me = session(); if (!me) throw fail('Login required', 401); return me; };
+  const cname = (id) => `Counter ${id}`;
 
   function addToken(s, name, phone, sid) {
-    const n = s.tokens.filter((t) => t.service_id === sid).length + 1;
-    const t = { token_id: ++s.seq, token_number: `TKN-${sid}-${n}`, citizen_name: name, citizen_phone: phone,
+    const day = new Date().toDateString();
+    if (s.day !== day) { s.day = day; s.dayCount = 0; }              // numbers restart every day
+    const n = ++s.dayCount;
+    const t = { token_id: ++s.seq, token_number: `A-${String(n).padStart(3, '0')}`, citizen_name: name, citizen_phone: phone,
       service_id: sid, status: 'WAITING', counter_id: null, staff_id: null, created_at: Date.now(), called_at: null, recalls: 0 };
     s.tokens.push(t);
     return t;
   }
   function load() {
     try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) return s; } catch (_) {}
-    const s = { seq: 0, tokens: [] };
+    const s = { seq: 0, day: '', dayCount: 0, tokens: [],
+      counters: { 1: { status: 'CLOSED', seen: 0 }, 2: { status: 'CLOSED', seen: 0 }, 3: { status: 'CLOSED', seen: 0 } } };
     addToken(s, 'Gita Karki', '9800000010', 1);
     addToken(s, 'Hari KC', '9800000020', 1);
     addToken(s, 'Mina Gurung', '9800000030', 2);
@@ -88,22 +102,36 @@
   }
   const save = (s) => localStorage.setItem(KEY, JSON.stringify(s));
   const find = (s, id) => { const t = s.tokens.find((x) => x.token_id === Number(id)); if (!t) throw fail('Token not found', 404); return t; };
-  const waitingOf = (s, sid) => s.tokens.filter((t) => t.service_id === sid && t.status === 'WAITING');
+  const waiting = (s) => s.tokens.filter((t) => t.status === 'WAITING');
+  const servingOf = (s, staffId) => s.tokens.find((t) => t.status === 'CALLED' && t.staff_id === staffId);
+  const openCount = (s) => Object.values(s.counters).filter((c) => c.status !== 'CLOSED' && Date.now() - c.seen < ALIVE_MS).length;
+  const myCounter = (me) => { if (!me.counter_id) throw fail('You are not assigned to a counter. Ask an admin.', 400); return me.counter_id; };
 
-  function view(s, t) {
-    const waiting = waitingOf(s, t.service_id);
-    const idx = waiting.findIndex((x) => x.token_id === t.token_id);
-    const ahead = idx < 0 ? 0 : idx;
-    return { token_id: t.token_id, token_number: t.token_number, status: t.status, citizen_name: t.citizen_name,
-      service_id: t.service_id, service_name: svc(t.service_id).service_name,
-      position: idx < 0 ? 0 : idx + 1, ahead, est_wait_minutes: ahead * svc(t.service_id).estimated_duration_minutes,
-      counter_id: t.counter_id, counter_name: t.counter_id ? `Counter ${t.counter_id}` : null, recalls: t.recalls };
+  function waitInfo(s, t) {
+    const ahead = waiting(s).filter((x) => x.token_id < t.token_id);
+    const total = ahead.reduce((n, x) => n + svc(x.service_id).estimated_duration_minutes, 0);
+    const open = openCount(s);
+    return { position: ahead.length + 1, ahead: ahead.length, est_wait_minutes: open ? Math.ceil(total / open) : null };
   }
-  function closeMock(id, status) {
+  function claimNext(s, me, counterId) {
+    const t = waiting(s)[0];
+    if (!t) return null;
+    t.status = 'CALLED'; t.counter_id = counterId; t.staff_id = me.id; t.called_at = Date.now(); t.recalls = 0;
+    s.counters[counterId].status = 'BUSY'; s.counters[counterId].seen = Date.now();
+    return { token_id: t.token_id, token_number: t.token_number, citizen_name: t.citizen_name, citizen_phone: t.citizen_phone,
+      service_name: svc(t.service_id).service_name, counter_id: counterId, called_at: t.called_at, recalls: 0 };
+  }
+  function closeMock(id, status, callNext) {
     const me = needLogin(); const s = load(); const t = find(s, id);
-    if (t.status !== 'CALLED') throw fail("Token is not currently in 'CALLED' status.", 400);
-    if (t.staff_id !== me.id && me.role !== 'ADMIN') throw fail('This token was called by another staff member.', 403);
-    t.status = status; save(s); return { success: true };
+    if (t.status !== 'CALLED' || (t.staff_id !== me.id && me.role !== 'ADMIN')) {
+      throw fail("Token not found, not in 'CALLED' status, or called by another staff member.", 403);
+    }
+    t.status = status;
+    if (s.counters[t.counter_id].status === 'BUSY') s.counters[t.counter_id].status = 'OPEN';
+    let next = null;
+    if (callNext && t.staff_id === me.id && s.counters[t.counter_id].status !== 'CLOSED') next = claimNext(s, me, t.counter_id);
+    save(s);
+    return { token_id: t.token_id, status, next };
   }
 
   const mock = {
@@ -111,9 +139,22 @@
       await sleep(300);
       const u = MOCK_USERS[username];
       if (!u || u.password !== password) throw fail('Invalid username or password', 401);
-      const staff = { id: u.id, name: u.name, role: u.role };
+      if (u.counter_id) {
+        const s = load();
+        s.counters[u.counter_id] = { status: servingOf(s, u.id) ? 'BUSY' : 'OPEN', seen: Date.now() };
+        save(s);
+      }
+      const staff = { id: u.id, name: u.name, role: u.role, counter_id: u.counter_id, counter_name: u.counter_id ? cname(u.counter_id) : null };
       saveSession('mock-token', staff);
       return staff;
+    },
+    async signOut() {
+      const me = needLogin(); const s = load();
+      if (me.counter_id) {
+        if (servingOf(s, me.id)) throw fail('Finish or mark no-show for your current citizen before logging out.', 409);
+        s.counters[me.counter_id].status = 'CLOSED'; save(s);
+      }
+      logout();
     },
     async services() { await sleep(150); return SERVICES; },
     async createToken(p) {
@@ -121,49 +162,68 @@
       const s = load();
       const t = addToken(s, p.citizen_name, p.citizen_phone, Number(p.service_id));
       save(s);
+      const w = waitInfo(s, t);
       return { token_id: t.token_id, token_number: t.token_number, citizen_name: t.citizen_name,
-        queue_position: waitingOf(s, t.service_id).length };
+        queue_position: w.position, ahead: w.ahead, est_wait_minutes: w.est_wait_minutes };
     },
-    async getToken(id) { await sleep(80); const s = load(); return view(s, find(s, id)); },
+    async getToken(id) {
+      await sleep(80); const s = load(); const t = find(s, id);
+      const w = t.status === 'WAITING' ? waitInfo(s, t) : { position: 0, ahead: 0, est_wait_minutes: 0 };
+      return { token_id: t.token_id, token_number: t.token_number, status: t.status, service_id: t.service_id,
+        service_name: svc(t.service_id).service_name, ...w, counter_name: t.counter_id ? cname(t.counter_id) : null, recalls: t.recalls };
+    },
     async cancelToken(id) {
       const s = load(); const t = find(s, id);
-      if (t.status === 'WAITING' || t.status === 'CALLED') t.status = 'CANCELLED';
+      if (t.status === 'WAITING' || t.status === 'CALLED') {
+        if (t.status === 'CALLED' && s.counters[t.counter_id].status === 'BUSY') s.counters[t.counter_id].status = 'OPEN';
+        t.status = 'CANCELLED';
+      }
       save(s); return { success: true };
     },
     async summary() {
       await sleep(80); const s = load();
       const called = s.tokens.filter((t) => t.status === 'CALLED').sort((a, b) => b.called_at - a.called_at)[0];
-      return { now_serving: called ? called.token_number : null,
-        waiting: s.tokens.filter((t) => t.status === 'WAITING').length };
+      return { now_serving: called ? called.token_number : null, waiting: waiting(s).length, open_counters: openCount(s) };
     },
-    async queue(sid, cid) {
-      needLogin(); await sleep(80); const s = load(); sid = Number(sid);
-      const counts = {}; SERVICES.forEach((x) => { counts[x.service_id] = waitingOf(s, x.service_id).length; });
-      const serving = s.tokens.find((t) => t.status === 'CALLED' && t.counter_id === Number(cid));
+    async queue() {
+      const me = needLogin(); await sleep(80); const s = load();
+      if (me.counter_id && s.counters[me.counter_id].status !== 'CLOSED') { s.counters[me.counter_id].seen = Date.now(); save(s); }
+      const sv = servingOf(s, me.id);
       return {
-        counts,
-        waiting: waitingOf(s, sid).map((t) => ({ token_id: t.token_id, token_number: t.token_number,
-          citizen_name: t.citizen_name, waited_minutes: Math.floor((Date.now() - t.created_at) / 60000) })),
-        serving: serving ? { token_id: serving.token_id, token_number: serving.token_number,
-          citizen_name: serving.citizen_name, citizen_phone: serving.citizen_phone,
-          service_name: svc(serving.service_id).service_name, called_at: serving.called_at } : null
+        counter: me.counter_id ? { id: me.counter_id, name: cname(me.counter_id), status: s.counters[me.counter_id].status } : null,
+        waiting: waiting(s).map((t) => ({ token_id: t.token_id, token_number: t.token_number, citizen_name: t.citizen_name,
+          service_name: svc(t.service_id).service_name, waited_minutes: Math.floor((Date.now() - t.created_at) / 60000) })),
+        serving: sv ? { token_id: sv.token_id, token_number: sv.token_number, citizen_name: sv.citizen_name,
+          citizen_phone: sv.citizen_phone, service_name: svc(sv.service_id).service_name, called_at: sv.called_at, recalls: sv.recalls } : null,
+        max_recalls: MAX_RECALLS
       };
     },
-    async callNext(p) {
-      const me = needLogin(); await sleep(150); const s = load();
-      if (s.tokens.some((t) => t.status === 'CALLED' && t.staff_id === me.id)) {
-        throw fail('Finish your current token before calling the next one.', 409);
-      }
-      const t = waitingOf(s, Number(p.service_id))[0];
-      if (!t) throw fail('No waiting tokens in the queue for this service.', 404);
-      t.status = 'CALLED'; t.counter_id = Number(p.counter_id); t.staff_id = me.id; t.called_at = Date.now();
-      save(s);
-      return { token_id: t.token_id, token_number: t.token_number, citizen_name: t.citizen_name,
-        citizen_phone: t.citizen_phone, service_name: svc(t.service_id).service_name, called_at: t.called_at };
+    async callNext() {
+      const me = needLogin(); const cid = myCounter(me); await sleep(150); const s = load();
+      if (s.counters[cid].status === 'CLOSED') throw fail('Your counter is closed. Reopen it to call tokens.', 409);
+      const active = servingOf(s, me.id);
+      if (active) throw fail(`Finish ${active.token_number} before calling the next token`, 409);
+      const next = claimNext(s, me, cid);
+      if (!next) throw fail('Nobody is waiting right now.', 404);
+      save(s); return next;
     },
-    async complete(id) { return closeMock(id, 'COMPLETED'); },
-    async noShow(id) { return closeMock(id, 'NO_SHOW'); },
-    async recall(id) { needLogin(); const s = load(); find(s, id).recalls++; save(s); return { success: true }; }
+    async complete(id, callNext) { return closeMock(id, 'COMPLETED', callNext); },
+    async noShow(id) { return closeMock(id, 'NO_SHOW', false); },
+    async recall(id) {
+      const me = needLogin(); const s = load(); const t = find(s, id);
+      if (t.status !== 'CALLED' || (t.staff_id !== me.id && me.role !== 'ADMIN')) throw fail('Token not found or called by another staff member.', 403);
+      if (t.recalls >= MAX_RECALLS) throw fail(`Already recalled ${MAX_RECALLS} times. Mark this citizen as a no-show.`, 409);
+      t.recalls += 1; save(s); return { recalls: t.recalls, max_recalls: MAX_RECALLS };
+    },
+    async closeCounter() {
+      const me = needLogin(); const cid = myCounter(me); const s = load();
+      if (servingOf(s, me.id)) throw fail('Finish or mark no-show for your current citizen before closing the counter.', 409);
+      s.counters[cid].status = 'CLOSED'; save(s); return { success: true };
+    },
+    async openCounter() {
+      const me = needLogin(); const cid = myCounter(me); const s = load();
+      s.counters[cid] = { status: 'OPEN', seen: Date.now() }; save(s); return { success: true };
+    }
   };
 
   window.CQ_API = { ...(C.USE_MOCK ? mock : real), session, logout };

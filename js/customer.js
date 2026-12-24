@@ -33,6 +33,11 @@
   const fmt = (k, vars) => t(k).replace(/\{(\w+)\}/g, (_, n) => vars[n]);
   const num = (n) => (st.lang === 'ne' ? String(n).replace(/\d/g, (d) => '०१२३४५६७८९'[d]) : String(n));
   const asciiDigits = (s) => s.replace(/[०-९]/g, (d) => '०१२३४५६७८९'.indexOf(d));
+  // Server sends names like "Counter 2"; show them in the chosen language.
+  const counterLabel = (d) => {
+    const m = /^Counter\s+(\d+)$/i.exec(d.counter_name || '');
+    return m ? `${t('counter')} ${num(m[1])}` : (d.counter_name || '');
+  };
   const svcName = (name) => (st.lang === 'ne' && I.svcNe[name]) || name;
   const say = (msg) => { $('#live').textContent = ''; setTimeout(() => { $('#live').textContent = msg; }, 50); };
 
@@ -125,7 +130,7 @@
       st.prev = earlier ? earlier.token_number : null;
       st.tokenId = d.token_id;
       st.snap = { token_id: d.token_id, token_number: d.token_number, service_id: data.service_id,
-        service_name: chosen.service_name || '', position: d.queue_position, dur,
+        service_name: chosen.service_name || '', position: d.queue_position, ahead: d.ahead, est: d.est_wait_minutes, dur,
         phone: data.citizen_phone, sms: data.notify_sms, issued_at: Date.now() };
       store.set('cq_token', st.tokenId); store.set('cq_snap', st.snap);
       st.last = null; st.alertKey = null; st.acked = false;
@@ -142,7 +147,8 @@
   function snapView() {
     const s = st.snap;
     return { token_id: s.token_id, token_number: s.token_number, status: 'WAITING', position: s.position,
-      ahead: Math.max(s.position - 1, 0), est_wait_minutes: Math.max(s.position - 1, 0) * s.dur,
+      ahead: s.ahead != null ? s.ahead : Math.max(s.position - 1, 0),
+      est_wait_minutes: 'est' in s ? s.est : Math.max(s.position - 1, 0) * s.dur,
       service_name: s.service_name || '' };
   }
   const mask = (p) => (p ? p.slice(0, 2) + '•'.repeat(Math.max(p.length - 4, 0)) + p.slice(-2) : '');
@@ -152,7 +158,7 @@
     $('#tk-svc').textContent = svcName(d.service_name || '');
     $('#tk-pos').textContent = num(d.position);
     $('#tk-ahead').textContent = num(d.ahead);
-    $('#tk-wait').textContent = d.ahead === 0 ? t('next') : `~${num(d.est_wait_minutes)} ${t('min')}`;
+    $('#tk-wait').textContent = d.ahead === 0 ? t('next') : d.est_wait_minutes == null ? '—' : `~${num(d.est_wait_minutes)} ${t('min')}`;
     $$('#tk-steps .step').forEach((x, i) => x.classList.toggle('on', i === 0));
     $('#tk-sms').textContent = `${s.sms ? t('smsOn') : t('smsOff')}${s.phone ? ' · ' + mask(s.phone) : ''}`;
     const when = s.issued_at ? new Date(s.issued_at).toLocaleString(st.lang === 'ne' ? 'ne-NP' : 'en-GB') : '';
@@ -196,7 +202,7 @@
 
   // ---------- your turn ----------
   function renderTurn(d) {
-    $('#turn-ctr').textContent = `${t('counter')} ${num(d.counter_id || '')}`.trim();
+    $('#turn-ctr').textContent = counterLabel(d);
     $('#turn-no').textContent = d.token_number;
     $('#ontheway').hidden = st.acked; $('#turn-ack').hidden = !st.acked;
   }
@@ -207,7 +213,7 @@
     const key = `${d.token_id}:${d.recalls || 0}`;
     if (st.alertKey === key) return;
     st.alertKey = key; st.acked = false;
-    say(`${t('turnKick')}. ${t('counter')} ${num(d.counter_id || '')}`);
+    say(`${t('turnKick')}. ${counterLabel(d)}`);
     if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
     try {
       const a = st.audio; if (!a) return;
