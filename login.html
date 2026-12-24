@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivicQueue · Staff login</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div class="top-in">
+  <span class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#C8102E"/><path d="M9 14h10M15 9l5 5-5 5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>CivicQueue · Staff</span>
+</div></header>
+
+<main class="wrap">
+  <h1>Staff login</h1>
+  <p class="lead">Sign in to manage your counter.</p>
+  <form id="login" class="stack" novalidate>
+    <div>
+      <label class="lbl" for="username">Username</label>
+      <input class="inp" id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
+    </div>
+    <div>
+      <label class="lbl" for="password">Password</label>
+      <input class="inp" id="password" type="password" autocomplete="current-password">
+    </div>
+    <label class="check"><input type="checkbox" id="show"><span>Show password</span></label>
+    <p class="err" id="error" role="alert" hidden></p>
+    <button class="btn btn-primary" id="submit" type="submit">Log in</button>
+  </form>
+  <p class="muted" style="margin-top:1.5rem;font-size:.8125rem">Citizen? <a href="index.html">Get a token here</a>.</p>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/login.js"></script>
+</body>
+</html>
