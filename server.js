@@ -283,6 +283,13 @@ app.post('/api/tokens/recall', requireAuth, async (req, res) => {
   }
 });
 
-app.listen(3000, () => {
+const server = app.listen(3000, '0.0.0.0', () => {
   console.log('Server running on port 3000');
 });
+
+server.on('error', (err) => {
+  console.error('Server error:', err);
+});
+
+setInterval(() => {}, 1000 * 60 * 60);
+;
